@@ -754,12 +754,18 @@ class CMH_Integration {
         // vuelve a asociar. Se compara el CONTENIDO (huella md5), no el nombre:
         // E2PDF puede repetir el nombre y sobrescribir el archivo, y entonces el
         // mismo nombre es un PDF nuevo y legítimo.
+        // v2.10.2 — Solo cuentan las COPIAS propias, nunca un archivo de la carpeta
+        // de E2PDF. Intervenciones de antes de la v2.9 apuntan al archivo de E2PDF
+        // en sí; como E2PDF lo sobrescribe con cada envío, su contenido ES el PDF
+        // nuevo, y el nuevo se descartaba como «ya de otra intervención» en todos
+        // los reintentos (APC FACA TY NO. 11: #416 se llevaba el de cada envío).
         $taken = [];
         foreach ( $wpdb->get_col( $wpdb->prepare(
             "SELECT file_path FROM {$t['files']} WHERE machine_id=%d AND intervention_id<>%d",
             (int) $machine_id, (int) $intervention_id
         ) ) as $p ) {
-            if ( $p && is_file( $p ) && is_readable( $p ) ) $taken[ md5_file( $p ) ] = true;
+            if ( ! $p || self::is_e2pdf_path( $p ) ) continue;
+            if ( is_file( $p ) && is_readable( $p ) ) $taken[ md5_file( $p ) ] = true;
         }
 
         $candidate = self::latest_pdf( $base, $machine_code, (int) $submitted, (string) $remission, $taken );
@@ -916,6 +922,19 @@ class CMH_Integration {
         if ( ! $parts ) return '';
         $parts = array_map( function ( $p ) { return preg_quote( $p, '/' ); }, $parts );
         return '/(?<![a-z])' . implode( '[^a-z0-9]*', $parts ) . '(?![a-z0-9])/';
+    }
+
+    /**
+     * v2.10.2 — ¿Esta ruta está dentro de uploads/e2pdf? Ese archivo no es de
+     * nadie: E2PDF lo sobrescribe en el siguiente envío con el mismo nombre.
+     */
+    public static function is_e2pdf_path( $path ) {
+        if ( ! $path ) return false;
+        $base = strtolower( trailingslashit( wp_normalize_path( wp_upload_dir()['basedir'] ) ) . 'e2pdf/' );
+        $p    = strtolower( wp_normalize_path( (string) $path ) );
+        if ( strpos( $p, $base ) === 0 ) return true;
+        $real = realpath( (string) $path );
+        return $real && strpos( strtolower( wp_normalize_path( $real ) ), $base ) === 0;
     }
 
     /** v2.10.1 — ¿El nombre de este archivo lleva el código de esa máquina? (revisión de PDFs) */
