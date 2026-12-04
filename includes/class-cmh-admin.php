@@ -2169,6 +2169,10 @@ class CMH_Admin {
         $bad = [];
         foreach ( $rows as $r ) {
             $why = [];
+            // v2.10.2 — Apunta al archivo de E2PDF, no a una copia propia: E2PDF lo
+            // sobrescribe con cada envío de la máquina, así que muestra el ÚLTIMO PDF.
+            if ( CMH_Integration::is_e2pdf_path( $r->path ?: $r->file_path ) )
+                $why[] = 'apunta al archivo de E2PDF, que se sobrescribe con cada envío: muestra el último PDF de la máquina';
             if ( ! CMH_Integration::file_matches_machine( $r->file_name, $r->machine_code ) )
                 $why[] = 'el nombre no lleva el código de esta máquina';
             if ( $r->path && $by_path[ $r->path ] > 1 )
@@ -2187,7 +2191,9 @@ class CMH_Admin {
         echo '<div class="cmh-note" style="margin:0 0 12px">Hasta la v2.10.0 la búsqueda automática podía quedarse con el PDF de <strong>otra máquina</strong>, '
             . 'o dejar varias intervenciones de una máquina con <strong>el mismo PDF</strong>. '
             . 'Abre cada uno: si no corresponde, pulsa <strong>Desvincular</strong> (no borra el archivo, solo lo quita de la intervención) y luego «Buscar PDF» en la máquina. '
-            . 'Si el PDF correcto ya no existe en el servidor, anéxalo a mano desde el que llegó por correo.</div>'
+            . 'Si el PDF correcto ya no existe en el servidor, anéxalo a mano desde el que llegó por correo.<br>'
+            . 'Las marcadas «apunta al archivo de E2PDF» son de antes de la v2.9: su PDF original ya fue reemplazado por el del último envío. '
+            . 'Desvincúlalas y anexa a mano el PDF del correo (aquí «Buscar PDF» no sirve: volvería a traer el último).</div>'
             . '<div class="cmh-table-scroll"><table class="widefat cmh"><thead><tr>'
             . '<th>Máquina</th><th>Intervención</th><th>Archivo</th><th>Por qué</th><th></th></tr></thead><tbody>';
         foreach ( $bad as $r ) {
