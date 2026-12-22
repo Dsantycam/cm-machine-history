@@ -440,6 +440,9 @@ class CMH_Taxonomy {
      */
     public static function mlevel_key( $value ) {
         $v = preg_replace( '/^\s*(mtto\.?|mantenimiento)\s+preventivo\s*/iu', '', (string) $value );
+        // v2.12.0 — «250 horas», «250 hrs» y «2000-horas» son el mismo 250H / 2000H
+        // de la lista: los formatos escriben la palabra completa.
+        $v = preg_replace( '/(\d)[\s\-]*(horas?|hrs?)\b/iu', '$1h', $v );
         return strtolower( preg_replace( '/[^a-z0-9]/i', '', remove_accents( $v ) ) );
     }
 

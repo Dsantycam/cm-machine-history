@@ -1392,6 +1392,18 @@ class CMH_Admin {
         return [ $status, $paid ];
     }
 
+    /**
+     * v2.12.0 — Texto de la columna Costo: el valor, o «Interno» si el estado es
+     * de los que no se contabilizan (IN HOUSE, GARANTÍA) y no lleva precio.
+     * '' cuando no hay nada que mostrar (quien llama pone su «—»).
+     */
+    public static function cost_text( $status, $cost ) {
+        $cost = (float) $cost;
+        if ( $cost > 0 ) return '$' . number_format( $cost, 0, ',', '.' );
+        if ( $status && CMH_Taxonomy::pstate_money( $status ) === 'ignore' ) return 'Interno';
+        return '';
+    }
+
     /** Deriva el estado de pago a partir del costo y lo abonado. */
     public static function derive_payment_status( $cost, $paid ) {
         $cost = (float) $cost; $paid = (float) $paid;
@@ -1404,7 +1416,13 @@ class CMH_Admin {
     /** Badge de estado de pago con saldo. Vacío si no hay costo ni abono (no aplica). */
     public static function payment_badge( $status, $cost = 0, $paid = 0 ) {
         $cost = (float) $cost; $paid = (float) $paid;
-        if ( $cost <= 0 && $paid <= 0 ) return '';
+        if ( $cost <= 0 && $paid <= 0 ) {
+            // v2.12.0 — IN HOUSE, GARANTÍA y demás estados «No contabilizar» se
+            // muestran aunque no lleven precio: ese trabajo no se cobra, así que
+            // exigir un costo para ver la etiqueta las dejaba invisibles.
+            if ( $status && CMH_Taxonomy::pstate_money( $status ) === 'ignore' ) return CMH_Taxonomy::pstate_badge( $status );
+            return '';
+        }
 
         $status = $status ?: self::derive_payment_status( $cost, $paid );
         $money  = CMH_Taxonomy::pstate_money( $status );
@@ -1593,7 +1611,7 @@ class CMH_Admin {
                 . ( $r->affects_availability ? ' <span class="cmh-badge cmh-badge-averia cmh-badge-xs">Disp.</span>' : '' ) . '</td>'
                 . '<td>' . esc_html( $r->technician ?: '—' ) . '</td>'
                 . '<td class="cmh-num">' . esc_html( 0 + $r->downtime_hours ) . ' h</td>'
-                . '<td class="cmh-num">' . ( $cost > 0 ? '$' . number_format( $cost, 0, ',', '.' ) : '—' ) . '</td>'
+                . '<td class="cmh-num">' . ( self::cost_text( $r->payment_status, $cost ) ?: '—' ) . '</td>'
                 . '<td>' . ( self::payment_badge( $r->payment_status, $r->cost, $r->paid_amount ) ?: '—' ) . '</td>'
                 . '<td>' . ( $r->file_url
                     ? '<a class="button button-small" target="_blank" rel="noopener" href="' . esc_url( CMH_Admin::file_link( $r->id ) ) . '">Ver</a>'
@@ -1768,12 +1786,12 @@ class CMH_Admin {
             . '<label>Técnico<input name="technician" value="' . esc_attr( $r->technician ) . '"></label>'
             . '<label>Horas parada' . ( $r->worked_hours > 0 ? ' <small style="color:#646970">(H. trabajadas: ' . esc_html( $r->worked_hours ) . ' h)</small>' : '' )
             . '<input type="number" step="0.01" name="downtime_hours" value="' . esc_attr( $r->downtime_hours ) . '" min="0" placeholder="' . esc_attr( $r->worked_hours > 0 ? $r->worked_hours : '0' ) . '"></label>'
-            . '<label>Costo<input type="number" step="100" name="cost" value="' . esc_attr( $r->cost ) . '" min="0"></label>'
+            . '<label>Costo<input type="number" step="any" name="cost" value="' . esc_attr( $r->cost ) . '" min="0"></label>'
             . '<label>Estado de pago<select name="payment_status">';
         foreach ( self::payment_statuses() as $k => $v )
             echo '<option value="' . esc_attr( $k ) . '" ' . selected( $r->payment_status, $k, false ) . '>' . esc_html( $v ) . '</option>';
         echo '</select></label>'
-            . '<label>Monto abonado<input type="number" step="100" name="paid_amount" value="' . esc_attr( $r->paid_amount ) . '" min="0"></label>'
+            . '<label>Monto abonado<input type="number" step="any" name="paid_amount" value="' . esc_attr( $r->paid_amount ) . '" min="0"></label>'
             . self::mlevel_field( (string) ( $r->mtto_level ?? '' ) )
             . '</div>';
 
@@ -1834,7 +1852,7 @@ class CMH_Admin {
                 . '<td>' . esc_html( $r->technician ?: '—' ) . '</td>'
                 . '<td class="cmh-num">' . esc_html( 0 + $r->hourmeter ) . '</td>'
                 . '<td class="cmh-num">' . esc_html( 0 + $r->downtime_hours ) . ' h</td>'
-                . '<td class="cmh-num">' . ( $cost > 0 ? '$' . number_format( $cost, 0, ',', '.' ) : '—' ) . '</td>'
+                . '<td class="cmh-num">' . ( self::cost_text( $r->payment_status, $cost ) ?: '—' ) . '</td>'
                 . '<td>' . ( self::payment_badge( $r->payment_status, $r->cost, $r->paid_amount ) ?: '—' ) . '</td>'
                 . '<td>' . ( $r->file_url
                     ? '<a class="button button-small" target="_blank" rel="noopener" href="' . esc_url( CMH_Admin::file_link( $r->id ) ) . '">Ver</a>'
@@ -1900,7 +1918,7 @@ class CMH_Admin {
                 . '<span>Técnico: ' . esc_html( $r->technician ?: '—' ) . '</span>'
                 . '<span>H: ' . esc_html( $r->hourmeter ) . '</span>'
                 . '<span>Parada: ' . esc_html( $r->downtime_hours ) . ' h</span>'
-                . ( (float) $r->cost > 0 ? '<span>Costo: $' . number_format( (float) $r->cost, 0, ',', '.' ) . '</span>' : '' )
+                . ( self::cost_text( $r->payment_status, $r->cost ) ? '<span>Costo: ' . esc_html( self::cost_text( $r->payment_status, $r->cost ) ) . '</span>' : '' )
                 . ( $r->failure_system ? '<span>' . esc_html( CMH_Taxonomy::systems_label( $r->failure_system ) ) . '</span>' : '' )
                 . '</div>';
             if ( $r->services )     echo '<p><strong>Servicios:</strong> '     . esc_html( wp_trim_words( $r->services,     32 ) ) . '</p>';
@@ -2056,7 +2074,7 @@ class CMH_Admin {
         echo '<fieldset class="cmh-fieldset"><legend>Tiempos y costo</legend>'
             . '<div class="cmh-form-grid">'
             . '<label>Horas trabajadas<input type="number" step="0.01" name="worked_hours" value="0" min="0"></label>'
-            . '<label>Costo<input type="number" step="100" name="cost" id="cmh-cost-input" value="0" min="0"></label>'
+            . '<label>Costo<input type="number" step="any" name="cost" id="cmh-cost-input" value="0" min="0"></label>'
             . '</div>'
             . '<div id="cmh-av-row" style="margin-top:8px">'
             . '<label class="cmh-inline-check"><input type="checkbox" name="affects_availability" value="1"> Afecta disponibilidad'
@@ -2069,7 +2087,7 @@ class CMH_Admin {
             . '<label>Estado de pago<select name="payment_status" id="cmh-payment-status">';
         foreach ( self::payment_statuses() as $k => $v ) echo '<option value="' . esc_attr( $k ) . '">' . esc_html( $v ) . '</option>';
         echo '</select></label>'
-            . '<label>Monto abonado<input type="number" step="100" name="paid_amount" id="cmh-paid-input" value="0" min="0"></label>'
+            . '<label>Monto abonado<input type="number" step="any" name="paid_amount" id="cmh-paid-input" value="0" min="0"></label>'
             . '</div>'
             . '<p id="cmh-saldo-hint" class="cmh-hint" style="margin:8px 0 0">Saldo = costo − abonado.</p>'
             . '</fieldset>';
@@ -2951,8 +2969,10 @@ class CMH_Admin {
      */
     private static function can_see_machine( $machine_id ) {
         if ( current_user_can( 'edit_others_posts' ) ) return true;
+        // v2.12.0 — La historia (PDF, ficha completa) solo con la máquina asignada:
+        // tener una tarea en ella ya no abre sus archivos.
         if ( class_exists( 'CMH_Tech' ) && current_user_can( 'cmh_tech' )
-             && CMH_Tech::can_access_machine( $machine_id ) ) return true;
+             && CMH_Tech::can_see_history( $machine_id ) ) return true;
         if ( class_exists( 'CMH_Client' ) && current_user_can( 'cmh_client' )
              && CMH_Client::can_access_machine( $machine_id ) ) return true;
         return false;
