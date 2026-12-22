@@ -15,6 +15,9 @@ class CMH_Admin {
      */
     const TYPE_CORRECTIVOS = 'correctivos';
 
+    /** v2.14.0 — IVA que se muestra sobre el costo total (neto) del dashboard. */
+    const IVA_RATE = 0.19;
+
     // =========================================================================
     // Init
     // =========================================================================
@@ -363,7 +366,7 @@ class CMH_Admin {
         self::metric_card( 'Costo total', '$' . number_format( (float) $s->cost, 0, ',', '.' ), 'historial completo', 'blue', $u() );
         self::metric_card( 'Averías', (int) $s->averias, 'descuentan disponibilidad', 'danger', $u( [ 'affects' => 1 ] ) );
         echo '</div><div class="cmh-stats-strip">';
-        self::stat_item( 'Preventivos', (int) $s->preventivos, $u( [ 'type' => 'preventivo' ] ) );
+        self::stat_item( 'PREVENTIVOS', (int) $s->preventivos, $u( [ 'type' => 'preventivo' ] ) );
         self::stat_item( 'Cobrado', '$' . number_format( (float) $s->pagado, 0, ',', '.' ), $u( [ 'pay' => 'paid' ] ) );
         self::stat_item( 'H. parada averías', number_format( (float) $s->dt, 1, ',', '.' ) . ' h', $u( [ 'affects' => 1 ] ) );
         if ( CMH_Taxonomy::quote_pstates() ) {
@@ -409,6 +412,7 @@ class CMH_Admin {
         $interventions = (int)   $wpdb->get_var( "SELECT COUNT(*) FROM {$t['interventions']}" );
         $preventivos   = (int)   $wpdb->get_var( "SELECT COUNT(*) FROM {$t['interventions']} WHERE maintenance_type='preventivo'" );
         $correctivos   = (int)   $wpdb->get_var( "SELECT COUNT(*) FROM {$t['interventions']} WHERE maintenance_type IN('correctivo','averia')" );
+        $planificadas  = (int)   $wpdb->get_var( "SELECT COUNT(*) FROM {$t['interventions']} WHERE maintenance_type='rep_planificada'" );
         $cost_total    = (float) $wpdb->get_var( "SELECT " . CMH_Taxonomy::money_sum_sql( 'cost' ) . " FROM {$t['interventions']}" );
         $por_cobrar_total = (float) $wpdb->get_var( "SELECT " . CMH_Taxonomy::balance_sum_sql() . " FROM {$t['interventions']}" );
         $en_tramite_total = (float) $wpdb->get_var( "SELECT " . CMH_Taxonomy::quote_sum_sql()   . " FROM {$t['interventions']}" );
@@ -445,20 +449,28 @@ class CMH_Admin {
             . '</div></div></div></div>';
 
         // ── Indicadores en dos niveles (v2.4) ────────────────────────────
-        echo '<div class="cmh-grid-primary">';
+        // v2.14.0 — Seis tarjetas (con IVA y costo final): rejilla de 6.
+        echo '<div class="cmh-grid-primary cmh-grid-6">';
         self::metric_card( 'Disponibilidad ' . $month_label, CMH_Metrics::fmt_pct( $fleet_avail ),
             'flota, mes en curso', $avail_accent, self::admin_url( CMH_SLUG . '-reports' ) );
         self::metric_card( 'Intervenciones', $interventions, 'historial total', 'blue', self::interv_url() );
         self::metric_card( 'Por cobrar', '$' . number_format( $por_cobrar_total, 0, ',', '.' ),
             'saldo pendiente', $por_cobrar_total > 0 ? 'warn' : 'ok', self::interv_url( [ 'pay' => 'pending' ] ) );
         self::metric_card( 'Costo total', '$' . number_format( $cost_total, 0, ',', '.' ),
-            'historial', 'blue', self::interv_url() );
+            'neto, sin IVA', 'blue', self::interv_url() );
+        // v2.14.0 — IVA y costo final sobre el neto.
+        $iva_total = round( $cost_total * self::IVA_RATE );
+        self::metric_card( 'IVA ' . round( self::IVA_RATE * 100 ) . '%', '$' . number_format( $iva_total, 0, ',', '.' ),
+            'sobre el costo total', 'blue', self::interv_url() );
+        self::metric_card( 'Costo final', '$' . number_format( $cost_total + $iva_total, 0, ',', '.' ),
+            'neto + IVA', 'blue', self::interv_url() );
         echo '</div>';
 
         echo '<div class="cmh-stats-strip">';
         self::stat_item( 'Máquinas',       $machines,    self::admin_url( CMH_SLUG . '-machines' ) );
-        self::stat_item( 'Preventivos',    $preventivos, self::interv_url( [ 'type' => 'preventivo' ] ) );
-        self::stat_item( 'Correctivos/Averías', $correctivos, self::interv_url( [ 'type' => self::TYPE_CORRECTIVOS ] ) );
+        self::stat_item( 'PREVENTIVOS',    $preventivos, self::interv_url( [ 'type' => 'preventivo' ] ) );
+        self::stat_item( 'AVERÍAS', $correctivos, self::interv_url( [ 'type' => self::TYPE_CORRECTIVOS ] ) );
+        self::stat_item( 'REP. PLANIFICADA', $planificadas, self::interv_url( [ 'type' => 'rep_planificada' ] ) );
         $este_mes = sprintf( '%04d-%02d', $year, $month );
         self::stat_item( 'MTTR ' . $month_label, CMH_Metrics::fmt_mttr( $fleet_mttr ), self::interv_url( [ 'affects' => 1, 'from' => $este_mes, 'to' => $este_mes ] ) );
         self::stat_item( 'MTBF flota',     CMH_Metrics::fmt_mttr( CMH_Metrics::mtbf( 0, 12 ) ), self::interv_url( [ 'affects' => 1 ] ) );
@@ -891,7 +903,7 @@ class CMH_Admin {
         self::page_header( $m->machine_code, $crumbs );
 
         $stats = $wpdb->get_row( $wpdb->prepare(
-            "SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN affects_availability=1 THEN downtime_hours ELSE 0 END),0) downtime_averia, COALESCE(SUM(CASE WHEN affects_availability=0 THEN downtime_hours ELSE 0 END),0) downtime_maintenance, " . CMH_Taxonomy::money_sum_sql( 'cost' ) . " cost, " . CMH_Taxonomy::balance_sum_sql() . " por_cobrar, " . CMH_Taxonomy::quote_sum_sql() . " en_tramite, SUM(CASE WHEN maintenance_type='preventivo' THEN 1 ELSE 0 END) preventivos, SUM(CASE WHEN maintenance_type IN('correctivo','averia') THEN 1 ELSE 0 END) correctivos FROM {$t['interventions']} WHERE machine_id=%d",
+            "SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN affects_availability=1 THEN downtime_hours ELSE 0 END),0) downtime_averia, COALESCE(SUM(CASE WHEN affects_availability=0 THEN downtime_hours ELSE 0 END),0) downtime_maintenance, " . CMH_Taxonomy::money_sum_sql( 'cost' ) . " cost, " . CMH_Taxonomy::balance_sum_sql() . " por_cobrar, " . CMH_Taxonomy::quote_sum_sql() . " en_tramite, SUM(CASE WHEN maintenance_type='preventivo' THEN 1 ELSE 0 END) preventivos, SUM(CASE WHEN maintenance_type IN('correctivo','averia') THEN 1 ELSE 0 END) correctivos, SUM(CASE WHEN maintenance_type='rep_planificada' THEN 1 ELSE 0 END) planificadas FROM {$t['interventions']} WHERE machine_id=%d",
             $machine_id
         ) );
         $last = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['interventions']} WHERE machine_id=%d ORDER BY intervention_date DESC, id DESC LIMIT 1", $machine_id ) );
@@ -983,8 +995,9 @@ class CMH_Admin {
         echo '</div>';
 
         echo '<div class="cmh-stats-strip">';
-        self::stat_item( 'Preventivos',      (int) $stats->preventivos, $mu( [ 'type' => 'preventivo' ] ) );
-        self::stat_item( 'Correctivos/Averías', (int) $stats->correctivos, $mu( [ 'type' => self::TYPE_CORRECTIVOS ] ) );
+        self::stat_item( 'PREVENTIVOS',      (int) $stats->preventivos, $mu( [ 'type' => 'preventivo' ] ) );
+        self::stat_item( 'AVERÍAS',          (int) $stats->correctivos, $mu( [ 'type' => self::TYPE_CORRECTIVOS ] ) );
+        self::stat_item( 'REP. PLANIFICADA', (int) $stats->planificadas, $mu( [ 'type' => 'rep_planificada' ] ) );
         self::stat_item( 'H. parada averías', number_format( (float) $stats->downtime_averia, 1, ',', '.' ) . ' h', $mu( [ 'affects' => 1 ] ) );
         if ( CMH_Taxonomy::quote_pstates() ) {
             self::stat_item( 'En trámite', '$' . number_format( (float) $stats->en_tramite, 0, ',', '.' ),
@@ -1400,7 +1413,7 @@ class CMH_Admin {
     public static function cost_text( $status, $cost ) {
         $cost = (float) $cost;
         if ( $cost > 0 ) return '$' . number_format( $cost, 0, ',', '.' );
-        if ( $status && CMH_Taxonomy::pstate_money( $status ) === 'ignore' ) return 'Interno';
+        if ( $status && CMH_Taxonomy::pstate_money( $status ) === 'ignore' ) return 'INTERNO';
         return '';
     }
 
@@ -1595,7 +1608,7 @@ class CMH_Admin {
         // pantalla inusable. Así además se conserva el filtro al volver.
         $editando = intval( $_GET['edit'] ?? 0 );
 
-        echo '<div class="cmh-panel"><div class="cmh-table-scroll"><table class="widefat cmh"><thead><tr>'
+        echo '<div class="cmh-panel"><div class="cmh-table-scroll"><table class="widefat cmh cmh-upper"><thead><tr>'
             . '<th>Fecha</th><th>Máquina</th><th>Tipo</th><th>Técnico</th>'
             . '<th class="cmh-num">Parada</th><th class="cmh-num">Costo</th><th>Pago</th><th>PDF</th><th></th>'
             . '</tr></thead><tbody>';
@@ -1708,7 +1721,7 @@ class CMH_Admin {
             . '<label>Tipo<select name="type"><option value="">— Todos —</option>';
         foreach ( CMH_Taxonomy::mtype_labels() as $k => $v )
             echo '<option value="' . esc_attr( $k ) . '" ' . selected( $f['type'], $k, false ) . '>' . esc_html( $v ) . '</option>';
-        echo '<option value="' . esc_attr( self::TYPE_CORRECTIVOS ) . '" ' . selected( $f['type'], self::TYPE_CORRECTIVOS, false ) . '>Correctivo + Avería</option>';
+        echo '<option value="' . esc_attr( self::TYPE_CORRECTIVOS ) . '" ' . selected( $f['type'], self::TYPE_CORRECTIVOS, false ) . '>AVERÍAS</option>';
         echo '</select></label>'
             . '<label>Estado de pago<select name="state"><option value="">— Todos —</option>';
         foreach ( CMH_Taxonomy::pstate_labels() as $k => $v )
@@ -1837,7 +1850,7 @@ class CMH_Admin {
             return;
         }
 
-        echo '<div class="cmh-table-scroll"><table class="widefat cmh cmh-interv-table"><thead><tr>'
+        echo '<div class="cmh-table-scroll"><table class="widefat cmh cmh-interv-table cmh-upper"><thead><tr>'
             . '<th>Fecha</th><th>Tipo</th><th>Técnico</th>'
             . '<th class="cmh-num">Horóm.</th><th class="cmh-num">Parada</th>'
             . '<th class="cmh-num">Costo</th><th>Pago</th><th>PDF</th>'
@@ -3284,7 +3297,9 @@ class CMH_Admin {
             // v2.10 — Contra esto se miden las horas extra del reloj.
             . '<label>Tiempo estimado <span class="cmh-optional">(horas)</span>'
             . '<input type="number" name="estimated_hours" min="0" max="9999" step="0.25" placeholder="Ej. 1.5" value="'
-            . esc_attr( $is_edit && (float) ( $task->estimated_hours ?? 0 ) > 0 ? 0 + $task->estimated_hours : '' ) . '"></label>';
+            . esc_attr( $is_edit && (float) ( $task->estimated_hours ?? 0 ) > 0 ? 0 + $task->estimated_hours : '' ) . '"></label>'
+            // v2.14.0 — El formato se abre con esta casilla ya marcada.
+            . self::mlevel_field( $is_edit ? (string) ( $task->mtto_level ?? '' ) : '' );
 
         // v2.0 — Formato que el técnico debe diligenciar. Opcional: si se deja en
         // «El técnico elige», él escoge cuál al abrir la tarea desde su panel.
@@ -3369,6 +3384,7 @@ class CMH_Admin {
             'status'      => 'pendiente',
             'form_id'     => self::form_id_from_post(),
             'estimated_hours' => CMH_Time::estimate_from_post(),
+            'mtto_level'  => self::mlevel_from_post(),
             'created_by'  => get_current_user_id(),
         ] );
         self::redirect_to( self::admin_url( CMH_SLUG . '-machines', [ 'machine_id' => $machine_id ] ), 'Tarea creada.' );
@@ -3393,6 +3409,7 @@ class CMH_Admin {
             'status'      => $status,
             'form_id'     => self::form_id_from_post(),
             'estimated_hours' => CMH_Time::estimate_from_post(),
+            'mtto_level'  => self::mlevel_from_post(),
             'updated_at'  => current_time( 'mysql' ),
         ], [ 'id' => $task_id ] );
 

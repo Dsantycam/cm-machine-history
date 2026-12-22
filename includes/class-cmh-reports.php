@@ -278,6 +278,7 @@ class CMH_Reports {
                     COALESCE(SUM(i.affects_availability=1),0) averias,
                     COALESCE(SUM(i.maintenance_type='preventivo'),0) preventivos,
                     COALESCE(SUM(i.maintenance_type IN('correctivo','averia')),0) correctivos,
+                    COALESCE(SUM(i.maintenance_type='rep_planificada'),0) planificadas,
                     COALESCE(SUM(i.maintenance_type='evaluacion'),0) evaluaciones,
                     COALESCE(SUM(CASE WHEN i.affects_availability=1 THEN i.downtime_hours ELSE 0 END),0) dt_averia,
                     COALESCE(SUM(i.downtime_hours),0) dt_total,
@@ -304,6 +305,7 @@ class CMH_Reports {
                     COALESCE(SUM(i.affects_availability=1),0) averias,
                     COALESCE(SUM(i.maintenance_type='preventivo'),0) preventivos,
                     COALESCE(SUM(i.maintenance_type IN('correctivo','averia')),0) correctivos,
+                    COALESCE(SUM(i.maintenance_type='rep_planificada'),0) planificadas,
                     COUNT(*) total,
                     " . CMH_Taxonomy::money_sum_sql( 'cost', 'i.' ) . " costo,
                     " . CMH_Taxonomy::money_sum_sql( 'paid_amount', 'i.' ) . " pagado,
@@ -334,6 +336,7 @@ class CMH_Reports {
                 'averias'      => $av,
                 'preventivos'  => $r ? (int)   $r->preventivos : 0,
                 'correctivos'  => $r ? (int)   $r->correctivos : 0,
+                'planificadas' => $r ? (int)   $r->planificadas : 0,
                 'total'        => $r ? (int)   $r->total       : 0,
                 'costo'        => $r ? (float) $r->costo       : 0.0,
                 'pagado'       => $r ? (float) $r->pagado      : 0.0,
@@ -387,6 +390,7 @@ class CMH_Reports {
                     COALESCE(SUM(i.affects_availability=1),0) averias,
                     COALESCE(SUM(i.maintenance_type='preventivo'),0) preventivos,
                     COALESCE(SUM(i.maintenance_type IN('correctivo','averia')),0) correctivos,
+                    COALESCE(SUM(i.maintenance_type='rep_planificada'),0) planificadas,
                     COUNT(i.id) total,
                     " . CMH_Taxonomy::money_sum_sql( 'cost', 'i.' ) . " costo,
                     " . CMH_Taxonomy::money_sum_sql( 'paid_amount', 'i.' ) . " pagado,
@@ -427,6 +431,7 @@ class CMH_Reports {
                 'averias'      => $av,
                 'preventivos'  => (int)   $r->preventivos,
                 'correctivos'  => (int)   $r->correctivos,
+                'planificadas' => (int)   $r->planificadas,
                 'total'        => (int)   $r->total,
                 'downtime'     => $dt,
                 'costo'        => (float) $r->costo,
@@ -688,23 +693,37 @@ class CMH_Reports {
         return CMH_Charts::hbars( $rows, [ 'label' => 'Averías por sistema fallado' ] );
     }
 
-    /** Barras agrupadas preventivo vs. correctivo por mes. */
+    /**
+     * v2.14.0 — Las tres series de la mezcla, con sus etiquetas en mayúscula.
+     * «AVERÍAS» cuenta también lo que quedó registrado como correctivo: la
+     * palabra ya no se usa, pero esas intervenciones siguen existiendo.
+     */
+    public static function mix_series() {
+        return [
+            [ 'label' => 'PREVENTIVOS',      'color' => CMH_Charts::GREEN,  'key' => 'preventivos' ],
+            [ 'label' => 'AVERÍAS',          'color' => CMH_Charts::AMBER,  'key' => 'correctivos' ],
+            [ 'label' => 'REP. PLANIFICADA', 'color' => CMH_Charts::PURPLE, 'key' => 'planificadas' ],
+        ];
+    }
+
+    /** Barras agrupadas por mes: preventivos, averías y reparaciones planificadas. */
     public static function chart_mix( $series ) {
+        $defs   = self::mix_series();
         $points = [];
         foreach ( $series as $p ) {
-            $points[] = [
-                'label'  => $p['label'],
-                'values' => [ $p['preventivos'], $p['correctivos'] ],
-                'tips'   => [
-                    $p['label'] . ' — ' . $p['preventivos'] . ' preventivos',
-                    $p['label'] . ' — ' . $p['correctivos'] . ' correctivos/averías',
-                ],
-            ];
+            $vals = []; $tips = [];
+            foreach ( $defs as $d ) {
+                $vals[] = (int) ( $p[ $d['key'] ] ?? 0 );
+                $tips[] = $p['label'] . ' — ' . (int) ( $p[ $d['key'] ] ?? 0 ) . ' ' . $d['label'];
+            }
+            $points[] = [ 'label' => $p['label'], 'values' => $vals, 'tips' => $tips ];
         }
-        return CMH_Charts::groups( $points, [
-            [ 'label' => 'Preventivos',          'color' => CMH_Charts::GREEN ],
-            [ 'label' => 'Correctivos / averías','color' => CMH_Charts::AMBER ],
-        ], [ 'label' => 'Preventivo frente a correctivo por mes' ] );
+        return CMH_Charts::groups( $points, $defs, [ 'label' => 'Preventivos, averías y reparaciones planificadas por mes' ] );
+    }
+
+    /** Leyenda de la mezcla. */
+    public static function mix_legend() {
+        return CMH_Charts::legend( self::mix_series() );
     }
 
     /** Línea de costos por mes: facturado, pagado y saldo. */
@@ -886,12 +905,13 @@ class CMH_Reports {
     public static function render_mix( $f, $totals, $series ) {
         $prev = (int) $totals->preventivos;
         $corr = (int) $totals->correctivos;
+        $plan = (int) ( $totals->planificadas ?? 0 );
         $eval = (int) $totals->evaluaciones;
-        $tot  = $prev + $corr + $eval;
+        $tot  = $prev + $corr + $plan + $eval;
 
-        echo '<div class="cmh-panel"><h2>Preventivo frente a correctivo</h2>'
+        echo '<div class="cmh-panel"><h2>Preventivos, averías y reparaciones planificadas</h2>'
             . '<p style="font-size:12px;color:#646970;margin:-8px 0 12px">Una flota sana se sostiene con preventivos: '
-            . 'mientras más peso tenga el correctivo, más se está apagando incendios.</p>';
+            . 'mientras más peso tengan las averías, más se está apagando incendios.</p>';
 
         if ( ! $tot ) {
             echo CMH_Charts::empty_note( 'Sin intervenciones registradas en el periodo.' ) . '</div>';
@@ -900,25 +920,23 @@ class CMH_Reports {
 
         echo '<div class="cmh-split">'
             . '<div class="cmh-split-main">'
-            . CMH_Charts::legend( [
-                [ 'label' => 'Preventivos',           'color' => CMH_Charts::GREEN ],
-                [ 'label' => 'Correctivos / averías', 'color' => CMH_Charts::AMBER ],
-            ] )
+            . self::mix_legend()
             . '<div class="cmh-chart">' . self::chart_mix( $series ) . '</div>'
             . '</div>'
             . '<div class="cmh-split-side">'
             . CMH_Charts::donut( [
-                [ 'label' => 'Preventivos',           'value' => $prev, 'color' => CMH_Charts::GREEN ],
-                [ 'label' => 'Correctivos / averías', 'value' => $corr, 'color' => CMH_Charts::AMBER ],
-                [ 'label' => 'Evaluaciones',          'value' => $eval, 'color' => CMH_Charts::GRAY ],
+                [ 'label' => 'PREVENTIVOS',      'value' => $prev, 'color' => CMH_Charts::GREEN ],
+                [ 'label' => 'AVERÍAS',          'value' => $corr, 'color' => CMH_Charts::AMBER ],
+                [ 'label' => 'REP. PLANIFICADA', 'value' => $plan, 'color' => CMH_Charts::PURPLE ],
+                [ 'label' => 'EVALUACIONES',     'value' => $eval, 'color' => CMH_Charts::GRAY ],
             ], [
                 'label'  => 'Composición de intervenciones',
                 'center' => $tot > 0 ? number_format( $prev / $tot * 100, 0 ) . '%' : '',
                 'hint'   => 'preventivo',
             ] )
             . '<p style="font-size:12px;color:#646970;margin:8px 0 0;text-align:center">'
-            . intval( $prev ) . ' preventivos · ' . intval( $corr ) . ' correctivos'
-            . ( $eval ? ' · ' . intval( $eval ) . ' evaluaciones' : '' ) . '</p>'
+            . intval( $prev ) . ' PREVENTIVOS · ' . intval( $corr ) . ' AVERÍAS · ' . intval( $plan ) . ' REP. PLANIFICADA'
+            . ( $eval ? ' · ' . intval( $eval ) . ' EVALUACIONES' : '' ) . '</p>'
             . '</div></div></div>';
     }
 
@@ -1358,11 +1376,8 @@ class CMH_Reports {
             . '<div class="cmh-chart">' . self::chart_availability( $series ) . '</div>';
 
         echo '<div class="cmh-chart-row">'
-            . '<div><h3 class="cmh-chart-title">Preventivo frente a correctivo</h3>'
-            . CMH_Charts::legend( [
-                [ 'label' => 'Preventivos',           'color' => CMH_Charts::GREEN ],
-                [ 'label' => 'Correctivos / averías', 'color' => CMH_Charts::AMBER ],
-            ] )
+            . '<div><h3 class="cmh-chart-title">Preventivos, averías y rep. planificadas</h3>'
+            . self::mix_legend()
             . '<div class="cmh-chart">' . self::chart_mix( $series ) . '</div></div>'
             . '<div><h3 class="cmh-chart-title">Costos por mes</h3>'
             . CMH_Charts::legend( [
@@ -1403,10 +1418,7 @@ class CMH_Reports {
 
         echo '<div class="cmh-chart-row">'
             . '<div><h3 class="cmh-chart-title">Intervenciones por mes</h3>'
-            . CMH_Charts::legend( [
-                [ 'label' => 'Preventivos',           'color' => CMH_Charts::GREEN ],
-                [ 'label' => 'Correctivos / averías', 'color' => CMH_Charts::AMBER ],
-            ] )
+            . self::mix_legend()
             . '<div class="cmh-chart">' . self::chart_mix( $series ) . '</div></div>';
 
         if ( $with_costs ) {
