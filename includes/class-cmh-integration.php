@@ -303,7 +303,8 @@ class CMH_Integration {
         }
 
         $obs = self::human( self::field( $data, self::slug( $cfg, 'observations' ) ) );
-        $rem = self::human( self::field( $data, self::slug( $cfg, 'remission' ) ) );
+        // v2.11.0 — «submission_id» (el valor fijo del campo oculto) no es una remisión.
+        $rem = self::useful_remission( self::human( self::field( $data, self::slug( $cfg, 'remission' ) ) ) );
         if ( $rem ) $obs = trim( $obs . "\nRemisión: " . $rem );
 
         $cost = self::slug( $cfg, 'cost' ) ? self::to_float( self::field( $data, self::slug( $cfg, 'cost' ) ) ) : 0.0;
@@ -705,7 +706,21 @@ class CMH_Integration {
         // con time() el PDF real (de hace días) quedaba fuera de la búsqueda.
         $submitted = $submitted_at > 0 ? (int) $submitted_at : time();
         $remission = (string) ( $p['remission'] ?? '' );
-        self::find_pdf( $intervention_id, (int) $machine->id, $machine_code, $submitted, $remission, 0 );
+        $mid       = (int) $machine->id;
+
+        // v2.11.0 — El primer intento va al TERMINAR la petición del envío, no aquí.
+        // E2PDF guarda el PDF cuando Forminator manda el correo, y eso puede pasar
+        // después de este hook: buscando aquí, el archivo aún no estaba (o estaba
+        // el del envío anterior) y todo quedaba en manos de WP-Cron, que en un
+        // sitio con poco tráfico corre tarde, cuando otro envío ya lo sobrescribió.
+        // Al cerrar la petición el PDF de ESTE envío ya está en disco.
+        if ( did_action( 'shutdown' ) ) {
+            self::find_pdf( $intervention_id, $mid, $machine_code, $submitted, $remission, 0 );
+        } else {
+            add_action( 'shutdown', function () use ( $intervention_id, $mid, $machine_code, $submitted, $remission ) {
+                self::find_pdf( $intervention_id, $mid, $machine_code, $submitted, $remission, 0 );
+            }, 5 );
+        }
 
         // Reintentos escalonados: E2PDF puede generar el PDF con retraso y, en sitios
         // de bajo tráfico, WP-Cron dispara tarde.
@@ -773,7 +788,7 @@ class CMH_Integration {
             $last = (int) $attempt >= count( self::PDF_RETRIES );
             CMH_Core::log( $last ? 'error' : 'warning', null, $machine_code, $intervention_id,
                 $last
-                    ? 'No apareció el PDF de E2PDF tras todos los reintentos. Revisa que el [e2pdf-save] del formato guarde en uploads/e2pdf con savename «{remisión}{campo de máquina}», o anéxalo a mano.'
+                    ? 'No apareció el PDF de E2PDF tras todos los reintentos. Revisa que el [e2pdf-save] del formato guarde en uploads/e2pdf con savename «{submission_id}-{campo de máquina}», o anéxalo a mano.'
                     : ( (int) $attempt >= 0 ? 'PDF de E2PDF aún no disponible. Se reintentará automáticamente.' : 'No se encontró un PDF con el nombre de esta intervención.' ),
                 [] );
             return;
@@ -863,7 +878,7 @@ class CMH_Integration {
         $code_re = self::code_regex( $machine_code );
         if ( ! $code_re ) return null;
 
-        $rem = self::norm_code( $remission );
+        $rem = self::norm_code( self::useful_remission( $remission ) );
         $now = time();
         if ( $submitted > $now ) $submitted = $now; // defensa: nunca un envío en el futuro
 
@@ -984,6 +999,22 @@ class CMH_Integration {
 
         self::find_pdf( (int) $row->id, (int) $row->machine_id, $row->machine_code, $submitted, $remission, -1 );
         return true;
+    }
+
+    /**
+     * v2.11.0 — La remisión solo sirve para encontrar el PDF si cambia en cada envío.
+     * El campo oculto `hidden-1` de los formatos trae el texto fijo «submission_id»
+     * (Forminator no lo cambia por el número del envío): todos los PDF de una
+     * máquina se llamaban «submission_id-<máquina>.pdf» y E2PDF los sobrescribía.
+     * Un valor así no distingue envíos, y con el savename nuevo
+     * «{submission_id}-<máquina>» el nombre empieza por el número real, que no
+     * coincidiría con él: se trata como si el formato no tuviera remisión.
+     */
+    public static function useful_remission( $remission ) {
+        $r = trim( (string) $remission );
+        if ( $r === '' || preg_match( '/^\{[^}]*\}$/', $r ) ) return '';
+        if ( in_array( self::norm_code( $r ), [ 'submissionid', 'entryid' ], true ) ) return '';
+        return $r;
     }
 
     /** Normaliza a minúsculas alfanuméricas (sin espacios, acentos ni signos) para comparar códigos con nombres de archivo. */

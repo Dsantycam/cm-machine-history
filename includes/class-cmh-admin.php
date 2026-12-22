@@ -2162,8 +2162,13 @@ class CMH_Admin {
             $disk    = self::file_disk_path( $r );
             $r->path = $disk ? strtolower( $disk ) : '';
             $r->hash = $disk ? md5_file( $disk ) : '';
+            // v2.11.0 — Un registro que apunta al archivo de E2PDF ya sale marcado por
+            // eso. Su contenido es el del ÚLTIMO envío de la máquina, así que no entra
+            // en la comparación de contenido: si entrara, el PDF nuevo y bueno de ese
+            // último envío salía marcado «otra intervención tiene un PDF idéntico».
+            $r->e2pdf = CMH_Integration::is_e2pdf_path( $r->path ?: $r->file_path );
             if ( $r->path ) $by_path[ $r->path ] = ( $by_path[ $r->path ] ?? 0 ) + 1;
-            if ( $r->hash ) $by_hash[ $r->hash ] = ( $by_hash[ $r->hash ] ?? 0 ) + 1;
+            if ( $r->hash && ! $r->e2pdf ) $by_hash[ $r->hash ] = ( $by_hash[ $r->hash ] ?? 0 ) + 1;
         }
 
         $bad = [];
@@ -2171,13 +2176,13 @@ class CMH_Admin {
             $why = [];
             // v2.10.2 — Apunta al archivo de E2PDF, no a una copia propia: E2PDF lo
             // sobrescribe con cada envío de la máquina, así que muestra el ÚLTIMO PDF.
-            if ( CMH_Integration::is_e2pdf_path( $r->path ?: $r->file_path ) )
+            if ( $r->e2pdf )
                 $why[] = 'apunta al archivo de E2PDF, que se sobrescribe con cada envío: muestra el último PDF de la máquina';
             if ( ! CMH_Integration::file_matches_machine( $r->file_name, $r->machine_code ) )
                 $why[] = 'el nombre no lleva el código de esta máquina';
             if ( $r->path && $by_path[ $r->path ] > 1 )
                 $why[] = 'varias intervenciones apuntan al MISMO archivo';
-            elseif ( $r->hash && $by_hash[ $r->hash ] > 1 )
+            elseif ( $r->hash && ! $r->e2pdf && $by_hash[ $r->hash ] > 1 )
                 $why[] = 'otra intervención tiene un PDF idéntico';
             if ( $why ) { $r->why = $why; $bad[] = $r; }
         }
@@ -2248,7 +2253,7 @@ class CMH_Admin {
                     : '<span class="cmh-badge" style="background:#f0f0f1;color:#3c434a">Inactivo</span>' ) . '</td></tr>';
         }
         echo '</tbody></table><p style="font-size:12px;color:#646970;margin-top:10px">Forminator captura los envíos, crea la intervención y E2PDF asocia el PDF generado. '
-            . 'El PDF se busca por su nombre (remisión + código de máquina); si no aparece de inmediato, WP-Cron lo reintenta a los 1,5, 5, 15, 60 minutos y 6 horas.</p></div>';
+            . 'El PDF se busca por su nombre (número de envío + código de máquina) al terminar cada envío; si no aparece, WP-Cron lo reintenta a los 1,5, 5, 15, 60 minutos y 6 horas.</p></div>';
 
         self::render_pdf_audit();
 
