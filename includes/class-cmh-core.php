@@ -278,6 +278,9 @@ class CMH_Core {
         // v0.11 — Job diario de alertas de mantenimiento.
         if ( class_exists( 'CMH_Schedule' ) ) CMH_Schedule::schedule_cron();
 
+        // v2.13.0 — Preoperacionales: tablas, rol y su cron.
+        if ( class_exists( 'CMH_Preop' ) ) CMH_Preop::install();
+
         update_option( 'cmh_version', CMH_VERSION );
     }
 
@@ -390,7 +393,8 @@ class CMH_Core {
     public static function extra_roles_field( $user ) {
         if ( ! current_user_can( 'promote_users' ) ) return;
         $roles = [ 'cmh_technician' => 'Técnico (CM) — ve «Mis Máquinas» y sus tareas',
-                   'cmh_client'     => 'Cliente (CM) — ve «Mis Equipos» de las empresas que se le asignen' ];
+                   'cmh_client'     => 'Cliente (CM) — ve «Mis Equipos» de las empresas que se le asignen',
+                   'cmh_preop'      => 'Preoperacional (CM) — diligencia las inspecciones preoperacionales de vehículos' ];
 
         echo '<h2>Historial de Máquinas — roles adicionales</h2>'
             . '<table class="form-table" role="presentation"><tr><th>Además de su rol, es</th><td>'
@@ -420,7 +424,7 @@ class CMH_Core {
         if ( ! $user ) return;
 
         $wanted = array_map( 'sanitize_key', (array) ( $_POST['cmh_extra_roles'] ?? [] ) );
-        foreach ( [ 'cmh_technician', 'cmh_client' ] as $role ) {
+        foreach ( [ 'cmh_technician', 'cmh_client', 'cmh_preop' ] as $role ) {
             if ( ! get_role( $role ) ) continue;
             $has = in_array( $role, (array) $user->roles, true );
             if ( in_array( $role, $wanted, true ) && ! $has ) {
@@ -435,7 +439,7 @@ class CMH_Core {
     /** ¿El usuario actual entra por alguno de los paneles del plugin? */
     public static function is_cmh_panel_user() {
         return is_user_logged_in()
-            && ( current_user_can( 'cmh_tech' ) || current_user_can( 'cmh_client' ) );
+            && ( current_user_can( 'cmh_tech' ) || current_user_can( 'cmh_client' ) || current_user_can( 'cmh_preop' ) );
     }
 
     /** Ejecuta migraciones específicas de versión. */
@@ -534,6 +538,7 @@ class CMH_Core {
     /** Limpia lo que no debe sobrevivir a la desactivación del plugin. */
     public static function deactivate() {
         if ( class_exists( 'CMH_Schedule' ) ) CMH_Schedule::unschedule_cron();
+        if ( class_exists( 'CMH_Preop' ) )    CMH_Preop::unschedule_cron();
     }
 
     /** Registra una entrada en la tabla de logs de integración. */

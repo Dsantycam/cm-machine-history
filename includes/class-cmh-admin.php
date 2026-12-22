@@ -95,7 +95,7 @@ class CMH_Admin {
     }
 
     public static function assets( $hook ) {
-        if ( strpos( $hook, CMH_SLUG ) === false && strpos( $hook, 'cmh-tech' ) === false && strpos( $hook, 'cmh-client' ) === false ) return;
+        if ( strpos( $hook, CMH_SLUG ) === false && strpos( $hook, 'cmh-tech' ) === false && strpos( $hook, 'cmh-client' ) === false && strpos( $hook, 'cmh-preop' ) === false ) return;
         wp_enqueue_style(  'cmh-admin', CMH_URL . 'assets/admin.css', [],          CMH_VERSION );
         wp_enqueue_script( 'cmh-admin', CMH_URL . 'assets/admin.js',  [ 'jquery' ], CMH_VERSION, true );
 

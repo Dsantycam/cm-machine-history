@@ -3,7 +3,7 @@
  * Plugin Name: CM Machine History
  * Plugin URI:  https://santiagocamachomkt.com
  * Description: CMMS para gestión de historial de mantenimiento de maquinaria industrial — montacargas y equipos industriales.
- * Version:     2.12.0
+ * Version:     2.13.0
  * Author:      Santiago Camacho
  * Author URI:  https://santiagocamachomkt.com
  * Requires at least: 6.4
@@ -15,7 +15,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CMH_VERSION', '2.12.0' );
+define( 'CMH_VERSION', '2.13.0' );
 define( 'CMH_SLUG',    'cm-machine-history' );
 define( 'CMH_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'CMH_URL',     plugin_dir_url( __FILE__ ) );
@@ -32,6 +32,7 @@ require_once CMH_DIR . 'includes/class-cmh-schedule.php';
 require_once CMH_DIR . 'includes/class-cmh-charts.php';
 require_once CMH_DIR . 'includes/class-cmh-reports.php';
 require_once CMH_DIR . 'includes/class-cmh-time.php';
+require_once CMH_DIR . 'includes/class-cmh-preop.php';
 
 register_activation_hook(   __FILE__, [ 'CMH_Core', 'activate' ] );
 register_deactivation_hook( __FILE__, [ 'CMH_Core', 'deactivate' ] );
@@ -47,6 +48,7 @@ CMH_Client::init();
 CMH_Schedule::init();
 CMH_Reports::init();
 CMH_Time::init();
+CMH_Preop::init();
 
 // ─── Auto-actualizaciones vía Plugin Update Checker ──────────────────────────
 // Requiere la librería en lib/plugin-update-checker/.
