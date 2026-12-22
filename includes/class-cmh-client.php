@@ -49,7 +49,161 @@ class CMH_Client {
         );
         add_submenu_page( 'cmh-client', 'Mis Equipos', 'Mis Equipos', 'cmh_client', 'cmh-client', [ __CLASS__, 'page_panel' ] );
         add_submenu_page( 'cmh-client', 'Reportes',    'Reportes',    'cmh_client', 'cmh-client-reports', [ __CLASS__, 'page_reports' ] );
+        add_submenu_page( 'cmh-client', 'Calendario',  'Calendario',  'cmh_client', 'cmh-client-calendar', [ __CLASS__, 'page_calendar' ] );
     }
+
+    // =========================================================================
+    // v2.13.0 — Calendario de mantenimientos del cliente
+    // =========================================================================
+
+    /**
+     * Mes en cuadrícula con lo que el cliente necesita planear: lo que se hizo
+     * (intervenciones), lo que viene (próximo mantenimiento de cada equipo) y las
+     * visitas programadas (tareas abiertas con fecha). Solo de sus equipos: el
+     * alcance (scope_where) va siempre en cada consulta.
+     *
+     * De las tareas no se muestran título ni notas —son internas—, solo que hay
+     * una visita programada para ese equipo.
+     */
+    public static function page_calendar() {
+        if ( ! current_user_can( 'cmh_client' ) ) wp_die( 'Sin permisos.' );
+        global $wpdb; $t = CMH_Core::tables();
+        $uid = get_current_user_id();
+
+        $ym = sanitize_text_field( wp_unslash( $_GET['month'] ?? '' ) );
+        if ( ! preg_match( '/^\d{4}-(0[1-9]|1[0-2])$/', $ym ) ) $ym = current_time( 'Y-m' );
+        $first = $ym . '-01';
+        $last  = gmdate( 'Y-m-t', strtotime( $first ) );
+        $today = current_time( 'Y-m-d' );
+        $prev  = gmdate( 'Y-m', strtotime( $first . ' -1 month' ) );
+        $next  = gmdate( 'Y-m', strtotime( $first . ' +1 month' ) );
+
+        $city_id = intval( $_GET['city_id'] ?? 0 );
+        if ( $city_id && ! self::can_access_city( $city_id ) ) $city_id = 0;
+        $scope = self::scope_where( $uid ) . ( $city_id ? $wpdb->prepare( ' AND m.city_id=%d', $city_id ) : '' );
+
+        $done = $wpdb->get_results( $wpdb->prepare(
+            "SELECT i.id, i.intervention_date d, i.maintenance_type, i.mtto_level, m.id mid, m.machine_code
+             FROM {$t['interventions']} i JOIN {$t['machines']} m ON m.id=i.machine_id
+             WHERE i.intervention_date BETWEEN %s AND %s $scope
+             ORDER BY i.intervention_date, m.machine_code", $first, $last
+        ) );
+        $plan = $wpdb->get_results( $wpdb->prepare(
+            "SELECT m.id mid, m.machine_code, m.next_maintenance_date d
+             FROM {$t['machines']} m
+             WHERE m.next_maintenance_date BETWEEN %s AND %s $scope
+             ORDER BY m.next_maintenance_date, m.machine_code", $first, $last
+        ) );
+        $visits = $wpdb->get_results( $wpdb->prepare(
+            "SELECT ta.id, ta.due_date d, ta.status, m.id mid, m.machine_code
+             FROM {$t['tasks']} ta JOIN {$t['machines']} m ON m.id=ta.machine_id
+             WHERE ta.status<>'completada' AND ta.due_date BETWEEN %s AND %s $scope
+             ORDER BY ta.due_date, m.machine_code", $first, $last
+        ) );
+
+        // [fecha][] = evento. El mantenimiento programado y la tarea automática
+        // que lo acompaña caen el mismo día: se muestra uno solo.
+        $by = [];
+        $seen = [];
+        $machine_url = function ( $mid ) { return CMH_Admin::admin_url( 'cmh-client', [ 'machine_id' => (int) $mid ] ); };
+        foreach ( $plan as $p ) {
+            $late = $p->d < $today;
+            $by[ $p->d ][] = [ 'kind' => $late ? 'late' : 'plan', 'code' => $p->machine_code, 'url' => $machine_url( $p->mid ),
+                               'label' => $late ? 'Mantenimiento vencido' : 'Mantenimiento programado' ];
+            $seen[ $p->d . '|' . $p->mid ] = true;
+        }
+        foreach ( $visits as $v ) {
+            if ( isset( $seen[ $v->d . '|' . $v->mid ] ) ) continue;
+            $seen[ $v->d . '|' . $v->mid ] = true;
+            $by[ $v->d ][] = [ 'kind' => 'visit', 'code' => $v->machine_code, 'url' => $machine_url( $v->mid ), 'label' => 'Visita programada' ];
+        }
+        foreach ( $done as $r ) {
+            $by[ $r->d ][] = [ 'kind' => 'done', 'code' => $r->machine_code, 'url' => $machine_url( $r->mid ),
+                               'label' => CMH_Taxonomy::mtype_label( $r->maintenance_type )
+                                        . ( $r->mtto_level ? ' · ' . CMH_Taxonomy::mlevel_label( $r->mtto_level ) : '' ) ];
+        }
+
+        $months = [ 1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre' ];
+        $title  = $months[ (int) substr( $ym, 5, 2 ) ] . ' ' . substr( $ym, 0, 4 );
+        $url    = function ( $m ) use ( $city_id ) { return CMH_Admin::admin_url( 'cmh-client-calendar', array_filter( [ 'month' => $m, 'city_id' => $city_id ] ) ); };
+
+        CMH_Admin::page_header( 'Calendario de mantenimientos', [
+            [ 'label' => 'Mis Equipos', 'url' => CMH_Admin::admin_url( 'cmh-client' ) ],
+            [ 'label' => 'Calendario' ],
+        ] );
+
+        // Filtro por sucursal, dentro del alcance.
+        $cities = $wpdb->get_results(
+            "SELECT DISTINCT ci.id, ci.name, c.name company_name
+             FROM {$t['cities']} ci JOIN {$t['machines']} m ON m.city_id=ci.id JOIN {$t['companies']} c ON c.id=ci.company_id
+             WHERE 1=1 " . self::scope_where( $uid ) . " ORDER BY c.name, ci.name"
+        );
+
+        echo '<div class="cmh-cal-bar">'
+            . '<div class="cmh-cal-nav">'
+            . '<a class="button" href="' . esc_url( $url( $prev ) ) . '" aria-label="Mes anterior">‹</a>'
+            . '<strong>' . esc_html( $title ) . '</strong>'
+            . '<a class="button" href="' . esc_url( $url( $next ) ) . '" aria-label="Mes siguiente">›</a>'
+            . ( $ym !== current_time( 'Y-m' ) ? ' <a class="button button-link" href="' . esc_url( $url( current_time( 'Y-m' ) ) ) . '">Hoy</a>' : '' )
+            . '</div>';
+        if ( count( $cities ) > 1 ) {
+            echo '<form method="get" class="cmh-cal-filter"><input type="hidden" name="page" value="cmh-client-calendar">'
+                . '<input type="hidden" name="month" value="' . esc_attr( $ym ) . '">'
+                . '<select name="city_id" onchange="this.form.submit()"><option value="0">Todas las sucursales</option>';
+            foreach ( $cities as $c ) {
+                echo '<option value="' . intval( $c->id ) . '" ' . selected( $city_id, (int) $c->id, false ) . '>'
+                    . esc_html( $c->company_name . ' — ' . $c->name ) . '</option>';
+            }
+            echo '</select><noscript><button class="button">Filtrar</button></noscript></form>';
+        }
+        echo '</div>';
+
+        echo '<div class="cmh-cal-legend">'
+            . '<span class="cmh-cal-ev cmh-cal-plan">Mantenimiento programado</span>'
+            . '<span class="cmh-cal-ev cmh-cal-visit">Visita programada</span>'
+            . '<span class="cmh-cal-ev cmh-cal-late">Mantenimiento vencido</span>'
+            . '<span class="cmh-cal-ev cmh-cal-done">Intervención realizada</span>'
+            . '</div>';
+
+        // Cuadrícula lunes → domingo.
+        $dow   = (int) gmdate( 'N', strtotime( $first ) );   // 1 = lunes
+        $days  = (int) gmdate( 't', strtotime( $first ) );
+        echo '<div class="cmh-cal" role="grid">';
+        foreach ( [ 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom' ] as $h ) echo '<div class="cmh-cal-h" role="columnheader">' . $h . '</div>';
+        for ( $i = 1; $i < $dow; $i++ ) echo '<div class="cmh-cal-d cmh-cal-out"></div>';
+        for ( $d = 1; $d <= $days; $d++ ) {
+            $date = $ym . '-' . str_pad( (string) $d, 2, '0', STR_PAD_LEFT );
+            echo '<div class="cmh-cal-d' . ( $date === $today ? ' cmh-cal-today' : '' ) . '" role="gridcell"><span class="cmh-cal-n">' . $d . '</span>';
+            foreach ( $by[ $date ] ?? [] as $ev ) {
+                echo '<a class="cmh-cal-ev cmh-cal-' . esc_attr( $ev['kind'] ) . '" href="' . esc_url( $ev['url'] ) . '" title="' . esc_attr( $ev['label'] . ' — ' . $ev['code'] ) . '">'
+                    . esc_html( $ev['code'] ) . '</a>';
+            }
+            echo '</div>';
+        }
+        $tail = ( 7 - ( ( $dow - 1 + $days ) % 7 ) ) % 7;
+        for ( $i = 0; $i < $tail; $i++ ) echo '<div class="cmh-cal-d cmh-cal-out"></div>';
+        echo '</div>';
+
+        // Agenda: la misma información en lista (es lo que se lee en el celular).
+        ksort( $by );
+        echo '<div class="cmh-panel cmh-cal-agenda"><h2>Agenda de ' . esc_html( $title ) . '</h2>';
+        if ( ! $by ) {
+            echo '<p class="cmh-muted">No hay mantenimientos ni intervenciones en este mes.</p>';
+        } else {
+            echo '<div class="cmh-table-scroll"><table class="widefat cmh"><thead><tr><th>Fecha</th><th>Equipo</th><th>Qué</th></tr></thead><tbody>';
+            foreach ( $by as $date => $evs ) {
+                foreach ( $evs as $ev ) {
+                    echo '<tr><td>' . esc_html( date_i18n( 'D j M', strtotime( $date ) ) ) . '</td>'
+                        . '<td><a href="' . esc_url( $ev['url'] ) . '">' . esc_html( $ev['code'] ) . '</a></td>'
+                        . '<td><span class="cmh-cal-ev cmh-cal-' . esc_attr( $ev['kind'] ) . '">' . esc_html( $ev['label'] ) . '</span></td></tr>';
+                }
+            }
+            echo '</tbody></table></div>';
+        }
+        echo '</div>';
+        CMH_Admin::page_footer();
+    }
+
 
     // =========================================================================
     // Helpers de datos y alcance
@@ -600,7 +754,8 @@ class CMH_Client {
             . '<h2>Tus equipos</h2>'
             . '<p>' . intval( $scope['machines'] ) . ' equipo(s) · ' . count( $cities ) . ' sucursal(es) con acceso</p>'
             . '</div><div class="cmh-hero-actions">'
-            . '<a class="button button-primary" href="' . esc_url( CMH_Admin::admin_url( 'cmh-client-reports' ) ) . '">Ver indicadores y reportes</a>'
+            . '<a class="button button-primary" href="' . esc_url( CMH_Admin::admin_url( 'cmh-client-reports' ) ) . '">Ver indicadores y reportes</a> '
+            . '<a class="button" href="' . esc_url( CMH_Admin::admin_url( 'cmh-client-calendar' ) ) . '">Calendario de mantenimientos</a>'
             . '</div></div>';
 
         if ( $scope['machines'] ) {
