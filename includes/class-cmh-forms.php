@@ -488,6 +488,25 @@ class CMH_Forms {
         'address_country' => 'country',
     ];
 
+    /**
+     * Datos de un campo de Forminator como array. En Forminator_Form_Field_Model
+     * «raw» es protegido: get_object_vars() desde fuera solo ve slug/form_id, así
+     * que se usa to_array() (slug + raw) cuando existe.
+     */
+    private static function field_raw( $f ) {
+        if ( is_array( $f ) ) return $f;
+        if ( ! is_object( $f ) ) return [];
+        if ( method_exists( $f, 'to_array' ) ) {
+            try {
+                $a = $f->to_array();
+                if ( is_array( $a ) && $a ) return $a;
+            } catch ( \Throwable $e ) {}
+        }
+        $raw = get_object_vars( $f );
+        if ( empty( $raw['element_id'] ) && isset( $f->slug ) ) $raw['element_id'] = $f->slug;
+        return $raw;
+    }
+
     private static function truthy( $v ) {
         return $v === true || $v === 1 || $v === '1' || $v === 'true';
     }
@@ -505,7 +524,7 @@ class CMH_Forms {
         }
         if ( ! is_object( $model ) || ! method_exists( $model, 'get_fields' ) ) return [];
         foreach ( (array) $model->get_fields() as $f ) {
-            $raw = is_object( $f ) ? ( ( isset( $f->raw ) && is_array( $f->raw ) ) ? $f->raw : get_object_vars( $f ) ) : (array) $f;
+            $raw = self::field_raw( $f );
             if ( (string) ( $raw['element_id'] ?? '' ) !== (string) $slug ) continue;
             $out = [];
             foreach ( (array) ( $raw['options'] ?? [] ) as $o ) {
@@ -568,12 +587,7 @@ class CMH_Forms {
 
         $out = [];
         foreach ( (array) $model->get_fields() as $f ) {
-            $raw = [];
-            if ( is_object( $f ) ) {
-                $raw = ( isset( $f->raw ) && is_array( $f->raw ) ) ? $f->raw : get_object_vars( $f );
-            } elseif ( is_array( $f ) ) {
-                $raw = $f;
-            }
+            $raw   = self::field_raw( $f );
             $slug  = (string) ( $raw['element_id'] ?? ( is_object( $f ) && isset( $f->slug ) ? $f->slug : '' ) );
             $label = (string) ( $raw['field_label'] ?? ( $raw['label'] ?? '' ) );
             if ( $slug === '' ) continue;
