@@ -208,6 +208,7 @@ class CMH_Core {
             source      VARCHAR(20)     NOT NULL DEFAULT 'manual',
             form_id     BIGINT UNSIGNED NULL,
             estimated_hours DECIMAL(6,2) NULL,
+            mtto_level  VARCHAR(120)    NULL,
             created_by  BIGINT UNSIGNED NULL,
             created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at  DATETIME        NULL,
@@ -528,6 +529,17 @@ class CMH_Core {
 
             // v2.9 — Las máquinas cuya tarea de mantenimiento ya estaba cerrada
             // dejan de figurar como vencidas. Corre una sola vez, al subir.
+            // v2.14.0 — La palabra «correctivo» deja de usarse: el tipo guardado
+            // conserva su clave (las intervenciones viejas no cambian), solo su nombre.
+            if ( $installed && version_compare( $installed, '2.14.0', '<' ) ) {
+                $mt = get_option( CMH_Taxonomy::OPTION_MTYPES, null );
+                if ( is_array( $mt ) && isset( $mt['correctivo'] ) && is_array( $mt['correctivo'] )
+                     && strcasecmp( trim( (string) ( $mt['correctivo']['label'] ?? '' ) ), 'Correctivo' ) === 0 ) {
+                    $mt['correctivo']['label'] = 'Avería (sin parada)';
+                    update_option( CMH_Taxonomy::OPTION_MTYPES, $mt );
+                }
+            }
+
             if ( $installed && version_compare( $installed, '2.9.0', '<' ) && class_exists( 'CMH_Schedule' ) ) {
                 $n = CMH_Schedule::repair_done_maintenance();
                 if ( $n ) self::log( 'info', null, '', null, 'v2.9: ' . $n . ' máquina(s) con mantenimiento ya hecho dejaron de figurar como vencidas.' );

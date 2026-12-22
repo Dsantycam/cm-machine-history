@@ -564,7 +564,7 @@
 .cmh-grid-primary .cmh-card strong { font-size: 30px; }
 
 .cmh-stats-strip {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(132px,1fr));
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(118px,1fr));
     gap: 1px; margin: 0 0 22px;
     background: var(--cmh-gray-200); border: 1px solid var(--cmh-gray-200);
     border-radius: var(--cmh-radius); overflow: hidden;
@@ -861,3 +861,22 @@ a.cmh-cal-ev:hover { filter: brightness(0.95); }
   .cmh-preop-grid td.v-nc { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .cmh-table-scroll { overflow: visible !important; }
 }
+
+/* v2.14.0 — Tablas de intervenciones en mayúscula (no el detalle ni los botones) */
+.cmh-upper > tbody > tr:not(.cmh-subrow):not(.cmh-edit-row) > td { text-transform: uppercase; }
+.cmh-upper td .button, .cmh-upper td.cmh-keepcase { text-transform: none; }
+.cmh-stat-label { text-transform: uppercase; }
+
+/* v2.14.0 — Vencimientos en las tarjetas de vehículos */
+.cmh-preop-vcard.is-expired { border-color: #d63638; background: #fffafa; }
+.cmh-preop-due.is-expired { background: #fcf0f1 !important; color: #8a1f11 !important; font-weight: 600; }
+.cmh-preop-due.is-soon { background: #fff3cd !important; color: #7a4f00 !important; }
+.cmh-preop-due { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; max-width: 100%; line-height: 1.35; }
+.cmh-preop-expiry .cmh-preop-due { display: inline-block; margin: 2px 4px 2px 0; }
+
+/* v2.14.0 — Dashboard con IVA y costo final: seis tarjetas en una fila */
+.cmh-grid-primary.cmh-grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.cmh-grid-primary.cmh-grid-6 .cmh-card { padding: 16px 16px; min-width: 0; }
+.cmh-grid-primary.cmh-grid-6 .cmh-card strong { font-size: clamp(18px, 1.7vw, 26px); white-space: nowrap; }
+@media (max-width: 1400px) { .cmh-grid-primary.cmh-grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cmh-grid-primary.cmh-grid-6 .cmh-card strong { font-size: 26px; } }
+@media (max-width: 782px)  { .cmh-grid-primary.cmh-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

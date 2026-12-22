@@ -622,7 +622,7 @@ class CMH_Client {
             CMH_Admin::page_footer();
             return;
         }
-        echo '<div class="cmh-table-scroll"><table class="widefat cmh"><thead><tr>'
+        echo '<div class="cmh-table-scroll"><table class="widefat cmh cmh-upper"><thead><tr>'
             . '<th>Fecha</th><th>Equipo</th><th>Tipo</th><th>Técnico</th><th>H. parada</th><th>Facturado</th><th>Pago</th><th>PDF</th>'
             . '</tr></thead><tbody>';
         foreach ( $rows as $r ) {

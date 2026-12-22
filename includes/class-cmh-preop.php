@@ -151,8 +151,10 @@ class CMH_Preop {
         if ( ! self::can_fill() ) return;
         add_menu_page( 'Preoperacionales', 'Preoperacionales', 'read', 'cmh-preop', [ __CLASS__, 'page_main' ], 'dashicons-car', 29 );
         add_submenu_page( 'cmh-preop', 'Preoperacionales', self::can_manage() ? 'Resumen' : 'Nueva inspección', 'read', 'cmh-preop', [ __CLASS__, 'page_main' ] );
-        add_submenu_page( 'cmh-preop', 'Registros', 'Registros', 'read', 'cmh-preop-records', [ __CLASS__, 'page_records' ] );
+        // v2.14.0 — Quien solo diligencia entra únicamente por «Nueva inspección»:
+        // vehículo → formulario. Los registros y reportes son de los coordinadores.
         if ( self::can_manage() ) {
+            add_submenu_page( 'cmh-preop', 'Registros', 'Registros', 'edit_others_posts', 'cmh-preop-records', [ __CLASS__, 'page_records' ] );
             add_submenu_page( 'cmh-preop', 'Reportes',  'Reportes',  'edit_others_posts', 'cmh-preop-reports',  [ __CLASS__, 'page_reports' ] );
             add_submenu_page( 'cmh-preop', 'Vehículos', 'Vehículos', 'edit_others_posts', 'cmh-preop-vehicles', [ __CLASS__, 'page_vehicles' ] );
             add_submenu_page( 'cmh-preop', 'Ajustes',   'Ajustes',   'edit_others_posts', 'cmh-preop-settings', [ __CLASS__, 'page_settings' ] );
@@ -348,6 +350,28 @@ class CMH_Preop {
         return (int) floor( ( strtotime( $date ) - strtotime( current_time( 'Y-m-d' ) ) ) / DAY_IN_SECONDS );
     }
 
+    /**
+     * v2.14.0 — Avisos de SOAT y RTMyG de un vehículo para las tarjetas y el
+     * formulario: rojo si está vencido, amarillo si vence dentro del margen de
+     * Ajustes. ['html' => badges, 'expired' => bool].
+     */
+    public static function expiry_alerts( $v ) {
+        $lim  = (int) self::settings()['expiry_days'];
+        $html = ''; $expired = false;
+        foreach ( [ 'soat_due' => [ 'SOAT', 'VENCIDO' ], 'rtm_due' => [ 'RTMyG', 'VENCIDA' ] ] as $col => $def ) {
+            list( $name, $venc ) = $def;
+            $d = self::days_left( $v->$col ?? '' );
+            if ( $d === null ) continue;
+            if ( $d < 0 ) {
+                $expired = true;
+                $html .= '<em class="cmh-badge cmh-badge-xs cmh-preop-due is-expired">⚠ ' . esc_html( $name ) . ' ' . $venc . ' desde ' . esc_html( self::fmt_date( $v->$col ) ) . '</em>';
+            } elseif ( $d <= $lim ) {
+                $html .= '<em class="cmh-badge cmh-badge-xs cmh-preop-due is-soon">' . esc_html( $name ) . ' vence ' . ( $d === 0 ? 'hoy' : 'en ' . $d . ' d' ) . '</em>';
+            }
+        }
+        return [ 'html' => $html, 'expired' => $expired ];
+    }
+
     public static function due_badge( $date ) {
         $d = self::days_left( $date );
         if ( $d === null ) return '<span class="cmh-muted">—</span>';
@@ -404,17 +428,19 @@ class CMH_Preop {
         echo '<p class="cmh-muted">Elige el vehículo que vas a inspeccionar hoy.</p><div class="cmh-preop-pick">';
         foreach ( $vehicles as $v ) {
             $is_done = in_array( (int) $v->id, $done, true );
-            echo '<a class="cmh-preop-vcard' . ( $v->id == $last ? ' is-last' : '' ) . '" href="' . esc_url( CMH_Admin::admin_url( 'cmh-preop', [ 'vehicle_id' => (int) $v->id ] ) ) . '">'
+            $alerts  = self::expiry_alerts( $v );
+            echo '<a class="cmh-preop-vcard' . ( $v->id == $last ? ' is-last' : '' ) . ( $alerts['expired'] ? ' is-expired' : '' ) . '" href="' . esc_url( CMH_Admin::admin_url( 'cmh-preop', [ 'vehicle_id' => (int) $v->id ] ) ) . '">'
                 . '<span class="dashicons ' . ( $v->vtype === 'moto' ? 'dashicons-performance' : 'dashicons-car' ) . '"></span>'
                 . '<strong>' . esc_html( $v->plate ) . '</strong>'
                 . '<span>' . esc_html( self::TYPES[ $v->vtype ] ?? $v->vtype ) . ' · ' . esc_html( trim( $v->brand . ' ' . $v->model ) ) . '</span>'
                 . ( $is_done ? '<em class="cmh-badge cmh-badge-xs" style="background:#e6f4ea;color:#1a6630">Hoy ya tiene inspección</em>' : '' )
+                . $alerts['html']
                 . '</a>';
         }
         echo '</div>';
 
-        // Últimos registros del usuario.
-        $mine = self::inspections( gmdate( 'Y-m-d', strtotime( $today . ' -60 days' ) ), $today, 0, get_current_user_id(), false, 10 );
+        // Últimos registros: solo para coordinadores (quien diligencia no consulta).
+        $mine = ! self::can_manage() ? [] : self::inspections( gmdate( 'Y-m-d', strtotime( $today . ' -60 days' ) ), $today, 0, get_current_user_id(), false, 10 );
         if ( $mine ) {
             echo '<div class="cmh-panel" style="margin-top:18px"><h2>Tus últimas inspecciones</h2>';
             self::render_list( $mine, false );
@@ -449,6 +475,12 @@ class CMH_Preop {
             [ 'label' => $v->plate ],
         ] );
 
+        $alerts = self::expiry_alerts( $v );
+        if ( $alerts['html'] ) {
+            echo '<div class="notice ' . ( $alerts['expired'] ? 'notice-error' : 'notice-warning' ) . ' inline cmh-preop-expiry" style="margin:0 0 14px"><p><strong>'
+                . ( $alerts['expired'] ? 'Atención: este vehículo tiene documentos vencidos.' : 'Atención: documentos por vencer.' )
+                . '</strong> ' . $alerts['html'] . '</p></div>';
+        }
         if ( $ex ) echo '<div class="notice notice-info inline" style="margin:0 0 14px"><p>Ya registraste este vehículo el ' . esc_html( self::fmt_date( $date ) ) . '. Lo que guardes reemplaza ese registro.</p></div>';
 
         echo '<form method="post" class="cmh-preop-form cmh-guard" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
@@ -598,6 +630,8 @@ class CMH_Preop {
         $msg = $nc
             ? 'Inspección guardada con ' . $nc . ' ítem(s) «No cumple».' . ( $sent ? ' Se avisó por correo.' : '' )
             : 'Inspección guardada. Todo cumple.';
+        // v2.14.0 — Quien solo diligencia vuelve a escoger vehículo.
+        if ( ! self::can_manage() ) self::back( 'cmh-preop', [], $msg );
         self::back( 'cmh-preop-records', [ 'view' => $id ], $msg );
     }
 
@@ -701,6 +735,7 @@ class CMH_Preop {
 
     public static function page_records() {
         if ( ! self::can_fill() ) wp_die( 'Sin permisos.' );
+        if ( ! self::can_manage() ) return self::page_pick();
         $view = intval( $_GET['view'] ?? 0 );
         if ( $view ) return self::page_detail( $view );
 

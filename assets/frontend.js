@@ -49,7 +49,27 @@
         var applied = false;
         Object.keys(map).forEach(function (slug) {
             var $f = $scope.find('[name="' + slug + '"]');
+            // v2.14.0 — Campo compuesto (p. ej. «Dirección» address-1 con solo la
+            // ciudad activa): si no hay input con el slug exacto pero sí UNO que
+            // empieza por él, se escribe ahí.
+            if (!$f.length) {
+                var $parts = $scope.find('[name^="' + slug + '-"]').filter('input[type="text"], input:not([type]), textarea');
+                if ($parts.length === 1) $f = $parts;
+            }
             if (!$f.length) return;
+
+            // v2.14.0 — Radios y casillas: se marca la opción con ese valor.
+            if ($f.is(':radio, :checkbox')) {
+                var $opt = $f.filter(function () { return String(this.value) === String(map[slug]); });
+                if (!$opt.length) return;
+                var $checked = $f.filter(':checked');
+                if ($checked.length && $f.data('cmhPrefillValue') === undefined) return;   // lo eligió el usuario
+                if ($f.is(':radio')) $f.prop('checked', false);
+                $opt.prop('checked', true).trigger('change');
+                $f.data('cmhPrefillValue', String(map[slug]));
+                applied = true;
+                return;
+            }
 
             var cur  = $f.val();
             var ours = $f.data('cmhPrefillValue');

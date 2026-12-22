@@ -71,7 +71,7 @@ class CMH_Taxonomy {
     public static function mtype_seed() {
         return [
             'preventivo' => [ 'label' => 'Preventivo', 'affects' => 0, 'color' => 'ok'     ],
-            'correctivo' => [ 'label' => 'Correctivo', 'affects' => 0, 'color' => 'warn'   ],
+            'correctivo' => [ 'label' => 'Avería (sin parada)', 'affects' => 0, 'color' => 'warn'   ],
             'averia'     => [ 'label' => 'Avería',     'affects' => 1, 'color' => 'danger' ],
             'evaluacion' => [ 'label' => 'Evaluación', 'affects' => 0, 'color' => 'gray'   ],
         ];

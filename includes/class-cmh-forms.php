@@ -278,7 +278,7 @@ class CMH_Forms {
             ],
             226 => [
                 'enabled'          => 1,
-                'label'            => 'Correctivo / Avería / Evaluación',
+                'label'            => 'Avería / Evaluación / Rep. planificada',
                 'form_type'        => 'correctivo',
                 'maintenance_type' => 'preventivo',   // respaldo si el checkbox viene vacío
                 'page_url'         => '',
@@ -478,6 +478,85 @@ class CMH_Forms {
      * Devuelve [] si Forminator no está o si su API no responde como esperamos:
      * en ese caso la pantalla deja escribir los slugs a mano.
      */
+    /** Partes del campo «Dirección» de Forminator: opción que la activa → sufijo del input. */
+    const ADDRESS_PARTS = [
+        'street_address'  => 'street_address',
+        'address_line'    => 'address_line',
+        'address_city'    => 'city',
+        'address_state'   => 'state',
+        'address_zip'     => 'zip',
+        'address_country' => 'country',
+    ];
+
+    private static function truthy( $v ) {
+        return $v === true || $v === 1 || $v === '1' || $v === 'true';
+    }
+
+    /**
+     * v2.14.0 — Opciones [ valor => etiqueta ] de un campo de selección
+     * (radio, checkbox, select) de un formato. [] si no se pueden leer.
+     */
+    public static function forminator_options( $form_id, $slug ) {
+        if ( ! self::forminator_available() ) return [];
+        try {
+            $model = Forminator_API::get_form( (int) $form_id );
+        } catch ( \Throwable $e ) {
+            return [];
+        }
+        if ( ! is_object( $model ) || ! method_exists( $model, 'get_fields' ) ) return [];
+        foreach ( (array) $model->get_fields() as $f ) {
+            $raw = is_object( $f ) ? ( ( isset( $f->raw ) && is_array( $f->raw ) ) ? $f->raw : get_object_vars( $f ) ) : (array) $f;
+            if ( (string) ( $raw['element_id'] ?? '' ) !== (string) $slug ) continue;
+            $out = [];
+            foreach ( (array) ( $raw['options'] ?? [] ) as $o ) {
+                $o = (array) $o;
+                $v = (string) ( $o['value'] ?? '' );
+                $l = (string) ( $o['label'] ?? '' );
+                if ( $v === '' ) $v = $l;
+                if ( $v !== '' ) $out[ $v ] = $l !== '' ? $l : $v;
+            }
+            return $out;
+        }
+        return [];
+    }
+
+    /** Clave de nivel (250h…) que representa un texto del formato, sin dar de alta nada. */
+    private static function level_of_text( $text, $cfg ) {
+        $text = trim( (string) $text );
+        if ( $text === '' ) return '';
+        $n = self::norm_txt( $text );
+        foreach ( (array) ( $cfg['level_map'] ?? [] ) as $needle => $mapped ) {
+            if ( $mapped !== '' && self::norm_txt( $needle ) === $n ) return (string) $mapped;
+        }
+        $key = CMH_Taxonomy::mlevel_key( $text );
+        if ( $key === '' ) return '';
+        foreach ( CMH_Taxonomy::mlevels() as $slug => $l ) {
+            if ( CMH_Taxonomy::mlevel_key( $l['label'] ) === $key || CMH_Taxonomy::mlevel_key( $slug ) === $key ) return (string) $slug;
+        }
+        return '';
+    }
+
+    private static function norm_txt( $v ) {
+        $v = remove_accents( strtolower( trim( (string) $v ) ) );
+        return preg_replace( '/[^a-z0-9]+/', '', $v );
+    }
+
+    /**
+     * v2.14.0 — Valor de la opción del formato que corresponde a un nivel de
+     * mantenimiento. Primero contra las opciones reales del campo (valor o
+     * etiqueta); si no se pueden leer, la primera traducción configurada.
+     */
+    public static function level_option( $form_id, $cfg, $slug, $level ) {
+        $level = (string) $level;
+        foreach ( self::forminator_options( $form_id, $slug ) as $v => $l ) {
+            if ( self::level_of_text( $v, $cfg ) === $level || self::level_of_text( $l, $cfg ) === $level ) return (string) $v;
+        }
+        foreach ( (array) ( $cfg['level_map'] ?? [] ) as $needle => $mapped ) {
+            if ( (string) $mapped === $level ) return (string) $needle;
+        }
+        return '';
+    }
+
     public static function forminator_fields( $form_id ) {
         if ( ! self::forminator_available() ) return [];
         try {
@@ -499,6 +578,17 @@ class CMH_Forms {
             $label = (string) ( $raw['field_label'] ?? ( $raw['label'] ?? '' ) );
             if ( $slug === '' ) continue;
             $out[ $slug ] = $label !== '' ? $label : $slug;
+
+            // v2.14.0 — Un campo «Dirección» de Forminator no tiene un input con su
+            // slug: cada parte activa es su propio input (address-1-city…). Sin
+            // listarlas, la ciudad no se podía prellenar.
+            if ( ( $raw['type'] ?? '' ) === 'address' ) {
+                foreach ( self::ADDRESS_PARTS as $key => $sub ) {
+                    if ( ! self::truthy( $raw[ $key ] ?? '' ) ) continue;
+                    $sub_label = (string) ( $raw[ $key . '_label' ] ?? $sub );
+                    $out[ $slug . '-' . $sub ] = ( $label !== '' ? $label : $slug ) . ' — ' . $sub_label;
+                }
+            }
         }
         return $out;
     }
@@ -617,6 +707,14 @@ class CMH_Forms {
             foreach ( (array) $cfg['prefill'] as $slug => $source ) {
                 $v = self::prefill_value( $source, $ctx );
                 if ( $v !== '' ) $map[ $slug ] = $v;
+            }
+            // v2.14.0 — La tarea trae tipo de mtto. (250H…): se marca la casilla
+            // del campo mapeado como «Tipo de mantenimiento preventivo».
+            $lvl_slug = (string) ( $cfg['fields']['mtto_level'] ?? '' );
+            $level    = $ctx['task'] ? (string) ( $ctx['task']->mtto_level ?? '' ) : '';
+            if ( $lvl_slug !== '' && $level !== '' && ! isset( $map[ $lvl_slug ] ) ) {
+                $opt = self::level_option( $form_id, $cfg, $lvl_slug, $level );
+                if ( $opt !== '' ) $map[ $lvl_slug ] = $opt;
             }
             if ( $map ) $out[ $form_id ] = $map;
         }

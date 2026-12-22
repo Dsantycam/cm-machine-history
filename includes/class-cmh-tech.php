@@ -717,7 +717,7 @@ class CMH_Tech {
         $pdfs   = self::can_see( 'pdfs' );
         $detail = self::can_see( 'detail' );
 
-        echo '<div class="cmh-table-scroll"><table class="widefat cmh"><thead><tr><th>Fecha</th><th>Tipo</th><th>Técnico</th><th>H. parada</th>'
+        echo '<div class="cmh-table-scroll"><table class="widefat cmh cmh-upper"><thead><tr><th>Fecha</th><th>Tipo</th><th>Técnico</th><th>H. parada</th>'
             . ( $detail ? '<th>Detalle</th>' : '' )
             . ( $costs ? '<th>Costo</th><th>Pago</th>' : '' )
             . ( $pdfs ? '<th>PDF</th>' : '' )
@@ -734,7 +734,7 @@ class CMH_Tech {
                 . '<td>' . self::mtype_badge( $r->maintenance_type ?: $r->form_type, $r->mtto_level ?? '' ) . '</td>'
                 . '<td>' . esc_html( $r->technician ?: '—' ) . '</td>'
                 . '<td>' . esc_html( $r->downtime_hours ) . ' h</td>'
-                . ( $detail ? '<td style="font-size:12px">' . ( $det ? implode( '<br>', $det ) : '—' ) . '</td>' : '' )
+                . ( $detail ? '<td class="cmh-keepcase" style="font-size:12px">' . ( $det ? implode( '<br>', $det ) : '—' ) . '</td>' : '' )
                 . ( $costs
                     ? '<td>' . ( esc_html( CMH_Admin::cost_text( $r->payment_status, $r->cost ) ) ?: '—' ) . '</td>'
                       . '<td>' . ( CMH_Admin::payment_badge( $r->payment_status, $r->cost, $r->paid_amount ) ?: '—' ) . '</td>'
