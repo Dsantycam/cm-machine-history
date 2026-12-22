@@ -480,7 +480,7 @@ class CMH_Client {
                 . '<td>' . self::mtype_badge( $r->maintenance_type ?: $r->form_type, $r->mtto_level ?? '' ) . '</td>'
                 . '<td>' . esc_html( $r->technician ?: '—' ) . '</td>'
                 . '<td>' . esc_html( 0 + $r->downtime_hours ) . ' h</td>'
-                . '<td>' . esc_html( CMH_Reports::money( $r->cost ) ) . '</td>'
+                . '<td>' . ( esc_html( CMH_Admin::cost_text( $r->payment_status, $r->cost ) ) ?: '—' ) . '</td>'
                 . '<td>' . ( CMH_Admin::payment_badge( $r->payment_status, $r->cost, $r->paid_amount ) ?: '—' ) . '</td>'
                 . '<td>' . ( $r->file_url ? '<a target="_blank" rel="noopener" href="' . esc_url( CMH_Admin::file_link( $r->id ) ) . '">Ver</a>' : '—' ) . '</td>'
                 . '</tr>'

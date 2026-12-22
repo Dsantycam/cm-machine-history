@@ -102,15 +102,15 @@ class CMH_Tech {
     }
 
     /**
-     * v2.0 — IDs de máquina donde el usuario tiene alguna tarea asignada.
-     * Se cuentan las tareas en cualquier estado: la tarea es el registro de que
-     * se le autorizó a operar esa máquina, y no debe perder el acceso justo
-     * después de cerrarla —que es cuando suele querer revisar lo que registró—.
+     * v2.0 — IDs de máquina donde el usuario tiene una tarea asignada.
+     * v2.12.0 — Solo tareas ABIERTAS (no «Completada»). Una tarea da acceso a la
+     * máquina mientras hay algo que hacer en ella; cerrada, el acceso se acaba.
+     * «Completada sin formato» sigue abierta: aún falta enviar el formato.
      */
     public static function task_machine_ids( $user_id ) {
         global $wpdb; $t = CMH_Core::tables();
         return array_map( 'intval', $wpdb->get_col( $wpdb->prepare(
-            "SELECT DISTINCT machine_id FROM {$t['tasks']} WHERE assigned_to=%d", $user_id
+            "SELECT DISTINCT machine_id FROM {$t['tasks']} WHERE assigned_to=%d AND status<>'completada'", $user_id
         ) ) );
     }
 
@@ -122,13 +122,42 @@ class CMH_Tech {
         ) ) );
     }
 
-    /** v2.0 — ¿El usuario tiene alguna tarea asignada en esta máquina? */
+    /** v2.0 — ¿El usuario tiene una tarea ABIERTA en esta máquina? (v2.12.0: solo abiertas) */
     public static function has_task_on_machine( $machine_id, $user_id ) {
         global $wpdb; $t = CMH_Core::tables();
         return (bool) $wpdb->get_var( $wpdb->prepare(
-            "SELECT id FROM {$t['tasks']} WHERE machine_id=%d AND assigned_to=%d LIMIT 1",
+            "SELECT id FROM {$t['tasks']} WHERE machine_id=%d AND assigned_to=%d AND status<>'completada' LIMIT 1",
             $machine_id, $user_id
         ) );
+    }
+
+    /** v2.12.0 — Coordinador, editor o superior: ve y opera todo, como siempre. */
+    public static function is_manager( $user_id = null ) {
+        return user_can( $user_id ?: get_current_user_id(), 'edit_others_posts' );
+    }
+
+    /**
+     * v2.12.0 — ¿Puede ver la HISTORIA de la máquina (intervenciones, PDF,
+     * indicadores, costos)? Solo quien la tiene asignada o un coordinador.
+     * Tener una tarea en ella ya no basta: con una tarea el técnico ve su tarea
+     * y el botón del formato, nada más.
+     */
+    public static function can_see_history( $machine_id, $user_id = null ) {
+        $user_id = $user_id ?: get_current_user_id();
+        return self::is_manager( $user_id ) || self::is_assigned( $machine_id, $user_id );
+    }
+
+    /**
+     * v2.12.0 — ¿Puede mover esta tarea (abrirla, cambiarle el estado, cerrarla)?
+     * Un técnico solo las suyas, o una sin asignar de una máquina a la que tiene
+     * acceso (al abrirla queda a su nombre). Antes podía cambiar el estado de
+     * cualquier tarea de la máquina, también las de otros técnicos.
+     */
+    public static function can_act_on_task( $task, $user_id = null ) {
+        $user_id = $user_id ?: get_current_user_id();
+        if ( self::is_manager( $user_id ) ) return true;
+        if ( (int) $task->assigned_to === (int) $user_id ) return true;
+        return ! $task->assigned_to && self::can_access_machine( (int) $task->machine_id, $user_id );
     }
 
     /** ¿El usuario está asignado a esta máquina? */
@@ -271,7 +300,8 @@ class CMH_Tech {
 
         if ( ! current_user_can( 'edit_others_posts' ) ) {
             if ( ! current_user_can( 'cmh_tech' ) ) wp_die( 'Sin permisos.' );
-            if ( ! self::can_access_machine( (int) $task->machine_id ) ) wp_die( 'No tienes acceso a esta tarea.' );
+            if ( ! self::can_access_machine( (int) $task->machine_id ) || ! self::can_act_on_task( $task ) )
+                wp_die( 'No tienes acceso a esta tarea.' );
         }
 
         if ( ! $form_id ) $form_id = (int) $task->form_id;
@@ -327,7 +357,8 @@ class CMH_Tech {
         $is_admin = current_user_can( 'edit_others_posts' );
         if ( ! $is_admin ) {
             if ( ! current_user_can( 'cmh_tech' ) ) wp_die( 'Sin permisos.' );
-            if ( ! self::can_access_machine( (int) $task->machine_id ) ) wp_die( 'No tienes acceso a esta tarea.' );
+            // v2.12.0 — Solo sus propias tareas (o una sin asignar).
+            if ( ! self::can_act_on_task( $task ) ) wp_die( 'No tienes acceso a esta tarea.' );
         }
 
         $to     = sanitize_key( $_POST['to'] ?? 'completada' );
@@ -511,6 +542,10 @@ class CMH_Tech {
 
         if ( ! self::can_access_machine( $machine_id ) )
             wp_die( 'No tienes acceso a esta máquina.' );
+        // v2.12.0 — Con solo una tarea en la máquina, el técnico ve su tarea y el
+        // formato; la historia (intervenciones, PDF, indicadores, costos) es para
+        // quien la tiene asignada o para un coordinador.
+        $full = self::can_see_history( $machine_id );
 
         $m = $wpdb->get_row( $wpdb->prepare(
             "SELECT m.*, c.name company_name, ci.name city_name
@@ -542,15 +577,15 @@ class CMH_Tech {
 
         // v2.9.1 — Qué cuadros ve el técnico se decide en «Máquinas → Ajustes».
         echo '<div class="cmh-grid">';
-        if ( self::can_see( 'indicators' ) ) {
+        if ( $full && self::can_see( 'indicators' ) ) {
             CMH_Admin::metric_card( 'Disponibilidad ' . CMH_Metrics::month_label( $month, $year ), CMH_Metrics::fmt_pct( $avail_now ), 'mes actual', $avail_acc, '#cmh-tech-interv' );
             CMH_Admin::metric_card( 'Averías este mes', (int) CMH_Metrics::averia_count( $machine_id, $month, $year ), 'mes actual', 'warn', '#cmh-tech-interv' );
         }
         CMH_Admin::metric_card( 'Horómetro', number_format( (float) $m->current_hourmeter, 2, ',', '.' ) . ' h', 'actual', 'blue', '#cmh-tech-interv' );
-        if ( self::can_see( 'indicators' ) ) {
+        if ( $full && self::can_see( 'indicators' ) ) {
             CMH_Admin::metric_card( 'H. programadas / mes', number_format( (float) $m->scheduled_hours_monthly, 0 ) . ' h', 'base disponib.', 'blue' );
         }
-        if ( self::can_see( 'costs' ) ) {
+        if ( $full && self::can_see( 'costs' ) ) {
             $money = $wpdb->get_row( $wpdb->prepare(
                 "SELECT " . CMH_Taxonomy::money_sum_sql( 'cost' ) . " costo,
                         " . CMH_Taxonomy::money_sum_sql( 'paid_amount' ) . " pagado,
@@ -567,14 +602,18 @@ class CMH_Tech {
         echo '<div class="cmh-layout"><div class="cmh-main">';
 
         // Mis tareas en esta máquina
-        echo '<div id="cmh-tech-tareas" class="cmh-panel"><h2>Tareas de esta máquina</h2>';
-        self::render_tech_tasks( $machine_id );
+        echo '<div id="cmh-tech-tareas" class="cmh-panel"><h2>' . ( $full ? 'Tareas de esta máquina' : 'Tu tarea en esta máquina' ) . '</h2>';
+        self::render_tech_tasks( $machine_id, $full );
         echo '</div>';
 
-        // Últimas intervenciones (solo lectura)
-        echo '<div class="cmh-panel" id="cmh-tech-interv"><h2>Últimas intervenciones</h2>';
-        self::render_readonly_interventions( $machine_id );
-        echo '</div>';
+        // Últimas intervenciones (solo lectura) — v2.12.0: solo con acceso completo.
+        if ( $full ) {
+            echo '<div class="cmh-panel" id="cmh-tech-interv"><h2>Últimas intervenciones</h2>';
+            self::render_readonly_interventions( $machine_id );
+            echo '</div>';
+        } else {
+            echo '<div class="cmh-note">Tienes acceso a esta máquina por la tarea asignada. Cuando la completes, deja de aparecer en tu panel.</div>';
+        }
 
         echo '</div><div class="cmh-side">';
 
@@ -614,9 +653,19 @@ class CMH_Tech {
         return true;
     }
 
-    /** Tareas de la máquina, con controles de estado para el técnico. */
-    private static function render_tech_tasks( $machine_id ) {
+    /**
+     * Tareas de la máquina, con controles de estado para el técnico.
+     * v2.12.0 — Un técnico solo mueve SUS tareas (o una sin asignar). Con acceso
+     * solo por tarea ($full = false) ni siquiera ve las de los demás.
+     */
+    private static function render_tech_tasks( $machine_id, $full = true ) {
+        $uid   = get_current_user_id();
         $tasks = self::tasks_for_machine( $machine_id );
+        if ( ! $full && ! self::is_manager( $uid ) ) {
+            $tasks = array_values( array_filter( $tasks, function ( $ta ) use ( $uid ) {
+                return (int) $ta->assigned_to === (int) $uid && $ta->status !== 'completada';
+            } ) );
+        }
         if ( ! $tasks ) {
             echo '<p style="color:#646970;font-size:13px;margin:0">No hay tareas para esta máquina.</p>';
             return;
@@ -631,8 +680,12 @@ class CMH_Tech {
                 . ( $ta->notes ? '<br><span style="font-size:12px;color:#646970">' . esc_html( $ta->notes ) . '</span>' : '' ) . '</td>'
                 . '<td>' . self::due_label( $ta->due_date, $ta->status ) . '</td>'
                 . '<td>' . self::task_status_badge( $ta->status ) . '</td>'
-                . '<td>' . self::open_form_control( $ta, $back ) . '</td>'
-                . '<td><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:flex;gap:6px;align-items:center">'
+                . '<td>' . ( self::can_act_on_task( $ta ) ? self::open_form_control( $ta, $back ) : '<span class="cmh-muted">—</span>' ) . '</td>';
+            if ( ! self::can_act_on_task( $ta ) ) {
+                echo '<td><span class="cmh-muted" style="font-size:12px">Asignada a otro técnico</span></td></tr>';
+                continue;
+            }
+            echo '<td><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:flex;gap:6px;align-items:center">'
                 . '<input type="hidden" name="action" value="cmh_tech_update_task">'
                 . '<input type="hidden" name="task_id" value="' . intval( $ta->id ) . '">'
                 . '<input type="hidden" name="machine_id" value="' . intval( $machine_id ) . '">'
@@ -683,7 +736,7 @@ class CMH_Tech {
                 . '<td>' . esc_html( $r->downtime_hours ) . ' h</td>'
                 . ( $detail ? '<td style="font-size:12px">' . ( $det ? implode( '<br>', $det ) : '—' ) . '</td>' : '' )
                 . ( $costs
-                    ? '<td>' . ( (float) $r->cost > 0 ? esc_html( CMH_Reports::money( $r->cost ) ) : '—' ) . '</td>'
+                    ? '<td>' . ( esc_html( CMH_Admin::cost_text( $r->payment_status, $r->cost ) ) ?: '—' ) . '</td>'
                       . '<td>' . ( CMH_Admin::payment_badge( $r->payment_status, $r->cost, $r->paid_amount ) ?: '—' ) . '</td>'
                     : '' )
                 . ( $pdfs ? '<td>' . ( $r->file_url ? '<a target="_blank" href="' . esc_url( CMH_Admin::file_link( $r->id ) ) . '">Ver</a>' : '—' ) . '</td>' : '' )
@@ -723,7 +776,8 @@ class CMH_Tech {
         $task_id = intval( $_POST['task_id'] );
         $task    = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['tasks']} WHERE id=%d", $task_id ) );
         if ( ! $task ) wp_die( 'Tarea no encontrada.' );
-        if ( ! self::can_access_machine( (int) $task->machine_id ) ) wp_die( 'No tienes acceso a esta tarea.' );
+        if ( ! self::can_access_machine( (int) $task->machine_id ) || ! self::can_act_on_task( $task ) )
+            wp_die( 'No tienes acceso a esta tarea.' );
 
         $status = sanitize_key( $_POST['status'] ?? '' );
         if ( ! isset( self::TASK_STATUSES[ $status ] ) ) wp_die( 'Estado inválido.' );
